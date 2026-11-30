@@ -106,6 +106,14 @@ func (r *expenseRepository) UpdateExpenseStatusTx(ctx context.Context, tx *gorm.
 	return tx.WithContext(ctx).Model(&domain.Expense{}).Where("id = ?", id).Update("status", status).Error
 }
 
+func (r *expenseRepository) CancelExpenseTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string, description *string) error {
+	updates := map[string]any{"status": status}
+	if description != nil {
+		updates["description"] = *description
+	}
+	return tx.WithContext(ctx).Model(&domain.Expense{}).Where("id = ?", id).Updates(updates).Error
+}
+
 func (r *expenseRepository) FindExpenseByID(ctx context.Context, id uuid.UUID) (*domain.Expense, error) {
 	var expense domain.Expense
 	if err := r.db.WithContext(ctx).
@@ -205,6 +213,7 @@ func (r *expenseRepository) GetSummary(ctx context.Context, startDate *time.Time
 		Joins("JOIN expenses ON expense_items.expense_id = expenses.id").
 		Joins("JOIN expense_categories ON expense_items.expense_category_id = expense_categories.id").
 		Where("expense_categories.group = ?", domain.GroupProduction).
+		Where("expenses.status != ?", domain.StatusCancelled).
 		Where("expenses.deleted_at IS NULL").
 		Where("expense_items.deleted_at IS NULL")
 
@@ -212,6 +221,7 @@ func (r *expenseRepository) GetSummary(ctx context.Context, startDate *time.Time
 		Joins("JOIN expenses ON expense_items.expense_id = expenses.id").
 		Joins("JOIN expense_categories ON expense_items.expense_category_id = expense_categories.id").
 		Where("expense_categories.group = ?", domain.GroupOperational).
+		Where("expenses.status != ?", domain.StatusCancelled).
 		Where("expenses.deleted_at IS NULL").
 		Where("expense_items.deleted_at IS NULL")
 
@@ -244,6 +254,7 @@ func (r *expenseRepository) GetByProductCategory(ctx context.Context, startDate 
 		Joins("JOIN expense_categories ON expense_items.expense_category_id = expense_categories.id").
 		Joins("JOIN categories ON expense_categories.product_category_id = categories.id").
 		Where("expense_categories.group = ?", domain.GroupProduction).
+		Where("expenses.status != ?", domain.StatusCancelled).
 		Where("expenses.deleted_at IS NULL").
 		Where("expense_items.deleted_at IS NULL").
 		Group("expense_categories.product_category_id, categories.name")
@@ -277,6 +288,7 @@ func (r *expenseRepository) GetWidgets(ctx context.Context, filter domain.Expens
 			GROUP BY expense_id
 		) p ON e.id = p.expense_id
 		WHERE e.deleted_at IS NULL
+		  AND e.status != 'CANCELLED'
 	`).Scan(&remainingDebt).Error
 	if err != nil {
 		return nil, err
@@ -285,7 +297,7 @@ func (r *expenseRepository) GetWidgets(ctx context.Context, filter domain.Expens
 
 	// 2. Query total_expense and transaction_volume with filters
 	itemQuery := r.db.WithContext(ctx).Table("expense_items ei").
-		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL").
+		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL AND e.status != ?", domain.StatusCancelled).
 		Joins("JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL").
 		Where("ei.deleted_at IS NULL").
 		Where("ec.id != '00000000-0000-0000-0000-000000000000'")
@@ -353,7 +365,7 @@ func (r *expenseRepository) GetCategoryExpenses(
 	}
 
 	query := r.db.WithContext(ctx).Table("expense_items ei").
-		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL").
+		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL AND e.status != ?", domain.StatusCancelled).
 		Joins("JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL").
 		Joins("JOIN categories c ON c.id = ec.product_category_id AND c.deleted_at IS NULL").
 		Where("ei.deleted_at IS NULL").

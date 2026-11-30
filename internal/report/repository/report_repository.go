@@ -67,7 +67,7 @@ func (r *reportRepository) GetRevenueByCategory(ctx context.Context, startDate, 
 func (r *reportRepository) GetCOGSByCategory(ctx context.Context, startDate, endDate *time.Time) ([]domain.ProfitLossItem, float64, error) {
 	query := r.db.WithContext(ctx).Table("expense_items ei").
 		Select("c.id::text AS id, c.name AS name, COALESCE(SUM(ei.amount), 0) AS amount").
-		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL").
+		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL AND e.status != 'CANCELLED'").
 		Joins("JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL").
 		Joins("JOIN categories c ON c.id = ec.product_category_id AND c.deleted_at IS NULL").
 		Where("ei.deleted_at IS NULL").
@@ -117,7 +117,7 @@ func (r *reportRepository) GetCOGSByCategory(ctx context.Context, startDate, end
 func (r *reportRepository) GetOperationalExpenses(ctx context.Context, startDate, endDate *time.Time) ([]domain.ProfitLossItem, float64, error) {
 	query := r.db.WithContext(ctx).Table("expense_items ei").
 		Select("ec.id::text AS id, ec.name AS name, COALESCE(SUM(ei.amount), 0) AS amount").
-		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL").
+		Joins("JOIN expenses e ON e.id = ei.expense_id AND e.deleted_at IS NULL AND e.status != 'CANCELLED'").
 		Joins("JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL").
 		Where("ei.deleted_at IS NULL").
 		Where("ec.group = 'OPERATIONAL'").
@@ -195,6 +195,7 @@ func (r *reportRepository) GetMonthlyProfitLossTrend(ctx context.Context, months
 			JOIN expense_items ei ON ei.expense_id = e.id AND ei.deleted_at IS NULL
 			JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL
 			WHERE e.deleted_at IS NULL
+			  AND e.status != 'CANCELLED'
 			  AND ec.group = 'PRODUCTION'
 			  AND ec.id != '00000000-0000-0000-0000-000000000000'
 			  AND e.expense_date >= date_trunc('month', NOW() - INTERVAL '%d months')
@@ -208,6 +209,7 @@ func (r *reportRepository) GetMonthlyProfitLossTrend(ctx context.Context, months
 			JOIN expense_items ei ON ei.expense_id = e.id AND ei.deleted_at IS NULL
 			JOIN expense_categories ec ON ec.id = ei.expense_category_id AND ec.deleted_at IS NULL
 			WHERE e.deleted_at IS NULL
+			  AND e.status != 'CANCELLED'
 			  AND ec.group = 'OPERATIONAL'
 			  AND ec.id != '00000000-0000-0000-0000-000000000000'
 			  AND e.expense_date >= date_trunc('month', NOW() - INTERVAL '%d months')

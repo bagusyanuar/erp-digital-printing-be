@@ -23,6 +23,7 @@ const (
 	RefCapital       = "CAPITAL"
 	RefAdjustment    = "ADJUSTMENT"
 	RefFundTransfer  = "FUND_TRANSFER"
+	RefExpenseCancel = "EXPENSE_CANCEL"
 )
 
 // CashFlow model

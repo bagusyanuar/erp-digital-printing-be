@@ -64,7 +64,8 @@ func (r *dashboardRepository) GetWidgets(ctx context.Context, startDate *time.Ti
 	res.TotalPendapatan = pendapatan
 
 	// 3. Total Pengeluaran
-	expensesQuery := r.db.WithContext(ctx).Model(&expenseDomain.Expense{})
+	expensesQuery := r.db.WithContext(ctx).Model(&expenseDomain.Expense{}).
+		Where("status != ?", expenseDomain.StatusCancelled)
 	if startDate != nil {
 		expensesQuery = expensesQuery.Where("expense_date >= ?", *startDate)
 	}

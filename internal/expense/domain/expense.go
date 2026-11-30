@@ -17,9 +17,10 @@ const (
 	GroupProduction  = "PRODUCTION"
 	GroupOperational = "OPERATIONAL"
 
-	StatusPaid    = "PAID"
-	StatusPartial = "PARTIAL"
-	StatusUnpaid  = "UNPAID"
+	StatusPaid      = "PAID"
+	StatusPartial   = "PARTIAL"
+	StatusUnpaid    = "UNPAID"
+	StatusCancelled = "CANCELLED"
 )
 
 type ExpenseCategory struct {
@@ -172,6 +173,7 @@ type ExpenseRepository interface {
 	CreateExpenseItemsTx(ctx context.Context, tx *gorm.DB, items []ExpenseItem) error
 	CreateExpensePaymentTx(ctx context.Context, tx *gorm.DB, payment *ExpensePayment) error
 	UpdateExpenseStatusTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string) error
+	CancelExpenseTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string, description *string) error
 	FindExpenseByID(ctx context.Context, id uuid.UUID) (*Expense, error)
 	FindExpenseByIDTx(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Expense, error)
 	FindAllExpenses(ctx context.Context, filter ExpenseFilter) ([]Expense, int64, error)
@@ -198,6 +200,7 @@ type ExpenseUsecase interface {
 	FindExpenseByID(ctx context.Context, id uuid.UUID) (*Expense, error)
 	FindAllExpenses(ctx context.Context, filter ExpenseFilter) ([]Expense, int64, error)
 	ExportExcel(ctx context.Context, filter ExpenseFilter) (*excelize.File, error)
+	CancelExpense(ctx context.Context, id uuid.UUID, cashierID uuid.UUID, reason string) error
 	DeleteExpense(ctx context.Context, id uuid.UUID) error
 
 	GetSummary(ctx context.Context, startDate *time.Time, endDate *time.Time) (*ExpenseSummaryRes, error)

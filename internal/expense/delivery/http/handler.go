@@ -430,6 +430,32 @@ func (h *ExpenseHandler) FindAllExpenses(c fiber.Ctx) error {
 	return response.Success(c, "Expenses fetched successfully", expenses, meta)
 }
 
+func (h *ExpenseHandler) CancelExpense(c fiber.Ctx) error {
+	cashierID, ok := c.Locals("user_id").(uuid.UUID)
+	if !ok {
+		return response.Error(c, fiber.StatusUnauthorized, "Unauthorized: Cashier ID not found in context", nil)
+	}
+
+	idStr := c.Params("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return response.Error(c, fiber.StatusBadRequest, "Invalid expense ID", err.Error())
+	}
+
+	var req dto.CancelExpenseReq
+	if len(c.Body()) > 0 {
+		if err := c.Bind().Body(&req); err != nil {
+			return response.Error(c, fiber.StatusBadRequest, "Invalid request body", err.Error())
+		}
+	}
+
+	if err := h.usecase.CancelExpense(c.Context(), id, cashierID, req.Reason); err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, "Failed to cancel expense", err.Error())
+	}
+
+	return response.Success[any](c, "Expense cancelled successfully", nil, nil)
+}
+
 func (h *ExpenseHandler) DeleteExpense(c fiber.Ctx) error {
 	idStr := c.Params("id")
 	id, err := uuid.Parse(idStr)

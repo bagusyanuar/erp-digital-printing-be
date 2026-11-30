@@ -29,6 +29,8 @@ func mapCashFlowCategory(refType string) string {
 		return "Setoran Modal"
 	case "EXPENSE", "EXPENSE_PAYMENT":
 		return "Pengeluaran"
+	case domain.RefExpenseCancel:
+		return "Pembatalan Pengeluaran"
 	case domain.RefRefund:
 		return "Refund"
 	case domain.RefAdjustment:

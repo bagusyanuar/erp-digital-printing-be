@@ -47,6 +47,10 @@ type PayInstallmentReq struct {
 	Payments []PaymentReq `json:"payments"`
 }
 
+type CancelExpenseReq struct {
+	Reason string `json:"reason"`
+}
+
 type CategoryExpenseItemRes struct {
 	ID                  uuid.UUID  `json:"id"`
 	CategoryID          *uuid.UUID `json:"category_id"`

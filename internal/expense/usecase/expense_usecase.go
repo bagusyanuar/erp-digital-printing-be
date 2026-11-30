@@ -244,6 +244,9 @@ func (u *expenseUsecase) PayInstallment(ctx context.Context, expenseID uuid.UUID
 			return fmt.Errorf("expense not found: %w", err)
 		}
 
+		if expense.Status == domain.StatusCancelled {
+			return errors.New("cannot add payment to a cancelled expense")
+		}
 		if expense.Status == domain.StatusPaid {
 			return errors.New("expense is already fully paid")
 		}
@@ -329,6 +332,73 @@ func (u *expenseUsecase) FindExpenseByID(ctx context.Context, id uuid.UUID) (*do
 
 func (u *expenseUsecase) FindAllExpenses(ctx context.Context, filter domain.ExpenseFilter) ([]domain.Expense, int64, error) {
 	return u.repo.FindAllExpenses(ctx, filter)
+}
+
+func (u *expenseUsecase) CancelExpense(ctx context.Context, id uuid.UUID, cashierID uuid.UUID, reason string) error {
+	reason = strings.TrimSpace(reason)
+
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		expense, err := u.repo.FindExpenseByIDTx(ctx, tx, id)
+		if err != nil {
+			return fmt.Errorf("expense not found: %w", err)
+		}
+
+		if expense.Status == domain.StatusCancelled {
+			return errors.New("expense is already cancelled")
+		}
+
+		now := time.Now()
+		for _, p := range expense.Payments {
+			acc, err := u.cfRepo.FindAccountByNameWithLock(ctx, tx, p.PaymentMethod)
+			if err != nil {
+				return fmt.Errorf("cash account %s not found: %w", p.PaymentMethod, err)
+			}
+			acc.Balance += p.Amount
+			if err := u.cfRepo.UpdateAccount(ctx, tx, acc); err != nil {
+				return fmt.Errorf("failed to restore cash account balance: %w", err)
+			}
+
+			desc := fmt.Sprintf("Pembatalan Pengeluaran %s (%s)", expense.ExpenseNumber, p.PaymentMethod)
+			if expense.InvoiceNumber != nil && *expense.InvoiceNumber != "" {
+				desc = fmt.Sprintf("Pembatalan Pengeluaran %s - Inv %s (%s)", expense.ExpenseNumber, *expense.InvoiceNumber, p.PaymentMethod)
+			}
+			if reason != "" {
+				desc = fmt.Sprintf("%s - Alasan: %s", desc, reason)
+			}
+			cf := &cfDomain.CashFlow{
+				ID:              uuid.New(),
+				TransactionDate: now,
+				ReferenceType:   cfDomain.RefExpenseCancel,
+				ReferenceID:     &p.ID,
+				Type:            cfDomain.TypeDebit,
+				Amount:          p.Amount,
+				PaymentMethod:   p.PaymentMethod,
+				Description:     &desc,
+				InvoiceNumber:   expense.InvoiceNumber,
+				CashierID:       cashierID,
+			}
+			if err := u.cfRepo.CreateTx(ctx, tx, cf); err != nil {
+				return fmt.Errorf("failed to record reversal cash flow: %w", err)
+			}
+		}
+
+		var updatedDesc *string
+		if reason != "" {
+			cancelNote := fmt.Sprintf("[BATAL: %s]", reason)
+			if expense.Description != nil && strings.TrimSpace(*expense.Description) != "" {
+				combined := fmt.Sprintf("%s | %s", strings.TrimSpace(*expense.Description), cancelNote)
+				updatedDesc = &combined
+			} else {
+				updatedDesc = &cancelNote
+			}
+		}
+
+		if err := u.repo.CancelExpenseTx(ctx, tx, expense.ID, domain.StatusCancelled, updatedDesc); err != nil {
+			return fmt.Errorf("failed to update expense status: %w", err)
+		}
+
+		return nil
+	})
 }
 
 func (u *expenseUsecase) DeleteExpense(ctx context.Context, id uuid.UUID) error {
@@ -657,13 +727,21 @@ func (u *expenseUsecase) ExportExcel(ctx context.Context, filter domain.ExpenseF
 		}
 
 		statusText := "Belum Lunas"
-		if exp.Status == domain.StatusPaid {
+		switch exp.Status {
+		case domain.StatusPaid:
 			statusText = "Lunas"
+		case domain.StatusPartial:
+			statusText = "Cicilan"
+		case domain.StatusCancelled:
+			statusText = "Dibatalkan"
+			remaining = 0
 		}
 
-		grandTotalExpense += exp.Amount
-		grandTotalPaid += totalPaid
-		grandTotalRemaining += remaining
+		if exp.Status != domain.StatusCancelled {
+			grandTotalExpense += exp.Amount
+			grandTotalPaid += totalPaid
+			grandTotalRemaining += remaining
+		}
 
 		// Sheet 1 row
 		_ = f.SetRowHeight(sheet1, expRowIdx, 20)
