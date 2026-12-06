@@ -222,6 +222,7 @@ func (u *expenseUsecase) CreateExpense(ctx context.Context, expense *domain.Expe
 				Amount:          payment.Amount,
 				PaymentMethod:   payment.PaymentMethod,
 				Description:     &desc,
+				InvoiceNumber:   expense.InvoiceNumber,
 				CashierID:       payment.CashierID,
 			}
 			if err := u.cfRepo.CreateTx(ctx, tx, cf); err != nil {
@@ -295,6 +296,9 @@ func (u *expenseUsecase) PayInstallment(ctx context.Context, expenseID uuid.UUID
 
 			// Create cash flow entry
 			desc := fmt.Sprintf("Cicilan Pengeluaran %s (%s)", expense.ExpenseNumber, p.PaymentMethod)
+			if expense.InvoiceNumber != nil && *expense.InvoiceNumber != "" {
+				desc = fmt.Sprintf("Cicilan Pengeluaran %s - Inv %s (%s)", expense.ExpenseNumber, *expense.InvoiceNumber, p.PaymentMethod)
+			}
 			cf := &cfDomain.CashFlow{
 				ID:              uuid.New(),
 				TransactionDate: p.PaymentDate,
@@ -304,6 +308,7 @@ func (u *expenseUsecase) PayInstallment(ctx context.Context, expenseID uuid.UUID
 				Amount:          p.Amount,
 				PaymentMethod:   p.PaymentMethod,
 				Description:     &desc,
+				InvoiceNumber:   expense.InvoiceNumber,
 				CashierID:       cashierID,
 			}
 			if err := u.cfRepo.CreateTx(ctx, tx, cf); err != nil {
