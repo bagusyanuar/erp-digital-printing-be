@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -329,6 +330,96 @@ func (u *expenseUsecase) PayInstallment(ctx context.Context, expenseID uuid.UUID
 
 		return nil
 	})
+}
+
+func (u *expenseUsecase) UpdatePaymentMethod(ctx context.Context, expenseID uuid.UUID, paymentID uuid.UUID, newPaymentMethod string) (*domain.Expense, error) {
+	newMethod := strings.ToLower(strings.TrimSpace(newPaymentMethod))
+	if newMethod != "cash" && newMethod != "qris" && newMethod != "transfer" {
+		return nil, fmt.Errorf("metode pembayaran tidak valid: hanya cash, qris, transfer yang didukung")
+	}
+
+	var changed bool
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		expense, err := u.repo.FindExpenseByIDTx(ctx, tx, expenseID)
+		if err != nil {
+			return fmt.Errorf("pengeluaran tidak ditemukan: %w", err)
+		}
+
+		if expense.Status == domain.StatusCancelled {
+			return errors.New("tidak dapat mengubah metode pembayaran pengeluaran yang sudah dibatalkan")
+		}
+
+		payment, err := u.repo.FindPaymentByID(ctx, tx, paymentID)
+		if err != nil {
+			return fmt.Errorf("pembayaran tidak ditemukan: %w", err)
+		}
+
+		if payment.ExpenseID != expenseID {
+			return errors.New("pembayaran bukan milik pengeluaran ini")
+		}
+
+		oldMethod := strings.ToLower(strings.TrimSpace(payment.PaymentMethod))
+		if oldMethod == newMethod {
+			return nil
+		}
+
+		if oldMethod != "cash" && oldMethod != "qris" && oldMethod != "transfer" {
+			return fmt.Errorf("metode pembayaran saat ini (%s) tidak dapat dimutasi otomatis", oldMethod)
+		}
+
+		// Deadlock prevention: sort account names alphabetically before acquiring row locks
+		firstAccName, secondAccName := oldMethod, newMethod
+		if firstAccName > secondAccName {
+			firstAccName, secondAccName = newMethod, oldMethod
+		}
+
+		acc1, err := u.cfRepo.FindAccountByNameWithLock(ctx, tx, firstAccName)
+		if err != nil {
+			return fmt.Errorf("gagal menemukan akun kas %s: %w", firstAccName, err)
+		}
+		acc2, err := u.cfRepo.FindAccountByNameWithLock(ctx, tx, secondAccName)
+		if err != nil {
+			return fmt.Errorf("gagal menemukan akun kas %s: %w", secondAccName, err)
+		}
+
+		var oldAcc, newAcc *cfDomain.CashAccount
+		if oldMethod == acc1.Name {
+			oldAcc = acc1
+			newAcc = acc2
+		} else {
+			oldAcc = acc2
+			newAcc = acc1
+		}
+
+		// Expense is cash OUT: restore old account balance, deduct new account balance
+		oldAcc.Balance = math.Round((oldAcc.Balance+payment.Amount)*100) / 100
+		newAcc.Balance = math.Round((newAcc.Balance-payment.Amount)*100) / 100
+
+		if err := u.cfRepo.UpdateAccount(ctx, tx, oldAcc); err != nil {
+			return fmt.Errorf("gagal memperbarui saldo akun %s: %w", oldAcc.Name, err)
+		}
+		if err := u.cfRepo.UpdateAccount(ctx, tx, newAcc); err != nil {
+			return fmt.Errorf("gagal memperbarui saldo akun %s: %w", newAcc.Name, err)
+		}
+
+		payment.PaymentMethod = newMethod
+		if err := u.repo.UpdatePayment(ctx, tx, payment); err != nil {
+			return fmt.Errorf("gagal memperbarui metode bayar pembayaran: %w", err)
+		}
+
+		if err := u.cfRepo.UpdatePaymentMethodByRef(ctx, tx, "EXPENSE_PAYMENT", payment.ID, newMethod); err != nil {
+			return fmt.Errorf("gagal memperbarui catatan cash flow: %w", err)
+		}
+
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	_ = changed
+	return u.repo.FindExpenseByID(ctx, expenseID)
 }
 
 func (u *expenseUsecase) FindExpenseByID(ctx context.Context, id uuid.UUID) (*domain.Expense, error) {

@@ -51,6 +51,10 @@ type CancelExpenseReq struct {
 	Reason string `json:"reason"`
 }
 
+type UpdateExpensePaymentMethodReq struct {
+	PaymentMethod string `json:"payment_method" validate:"required,oneof=cash qris transfer"`
+}
+
 type CategoryExpenseItemRes struct {
 	ID                  uuid.UUID  `json:"id"`
 	CategoryID          *uuid.UUID `json:"category_id"`

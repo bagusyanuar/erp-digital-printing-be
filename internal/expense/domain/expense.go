@@ -172,6 +172,8 @@ type ExpenseRepository interface {
 	CreateExpenseTx(ctx context.Context, tx *gorm.DB, expense *Expense) error
 	CreateExpenseItemsTx(ctx context.Context, tx *gorm.DB, items []ExpenseItem) error
 	CreateExpensePaymentTx(ctx context.Context, tx *gorm.DB, payment *ExpensePayment) error
+	FindPaymentByID(ctx context.Context, tx *gorm.DB, paymentID uuid.UUID) (*ExpensePayment, error)
+	UpdatePayment(ctx context.Context, tx *gorm.DB, payment *ExpensePayment) error
 	UpdateExpenseStatusTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string) error
 	CancelExpenseTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string, description *string) error
 	FindExpenseByID(ctx context.Context, id uuid.UUID) (*Expense, error)
@@ -197,6 +199,7 @@ type ExpenseUsecase interface {
 
 	CreateExpense(ctx context.Context, expense *Expense) error
 	PayInstallment(ctx context.Context, expenseID uuid.UUID, cashierID uuid.UUID, payments []ExpensePayment) error
+	UpdatePaymentMethod(ctx context.Context, expenseID uuid.UUID, paymentID uuid.UUID, newPaymentMethod string) (*Expense, error)
 	FindExpenseByID(ctx context.Context, id uuid.UUID) (*Expense, error)
 	FindAllExpenses(ctx context.Context, filter ExpenseFilter) ([]Expense, int64, error)
 	ExportExcel(ctx context.Context, filter ExpenseFilter) (*excelize.File, error)

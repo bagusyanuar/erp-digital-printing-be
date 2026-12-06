@@ -224,6 +224,8 @@ func (a *App) SetupRoutes() {
 	expenseRoutes.Get("/", a.Container.ExpenseHandler.FindAllExpenses)
 	expenseRoutes.Get("/:id", a.Container.ExpenseHandler.FindExpenseByID)
 	expenseRoutes.Post("/:id/payments", a.Container.ExpenseHandler.PayInstallment)
+	expenseRoutes.Patch("/:id/payments/:payment_id", a.Container.ExpenseHandler.UpdatePaymentMethod)
+	expenseRoutes.Put("/:id/payments/:payment_id", a.Container.ExpenseHandler.UpdatePaymentMethod)
 	expenseRoutes.Post("/:id/pay", a.Container.PayableHandler.PayExpense)
 	expenseRoutes.Post("/:id/cancel", a.Container.ExpenseHandler.CancelExpense)
 	expenseRoutes.Delete("/:id", a.Container.ExpenseHandler.DeleteExpense)

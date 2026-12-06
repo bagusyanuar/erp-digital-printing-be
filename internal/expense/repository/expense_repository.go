@@ -103,6 +103,20 @@ func (r *expenseRepository) CreateExpensePaymentTx(ctx context.Context, tx *gorm
 	return tx.WithContext(ctx).Create(payment).Error
 }
 
+func (r *expenseRepository) FindPaymentByID(ctx context.Context, tx *gorm.DB, paymentID uuid.UUID) (*domain.ExpensePayment, error) {
+	var payment domain.ExpensePayment
+	if err := tx.WithContext(ctx).First(&payment, "id = ?", paymentID).Error; err != nil {
+		return nil, err
+	}
+	return &payment, nil
+}
+
+func (r *expenseRepository) UpdatePayment(ctx context.Context, tx *gorm.DB, payment *domain.ExpensePayment) error {
+	return tx.WithContext(ctx).Model(&domain.ExpensePayment{}).
+		Where("id = ?", payment.ID).
+		Update("payment_method", payment.PaymentMethod).Error
+}
+
 func (r *expenseRepository) UpdateExpenseStatusTx(ctx context.Context, tx *gorm.DB, id uuid.UUID, status string) error {
 	return tx.WithContext(ctx).Model(&domain.Expense{}).Where("id = ?", id).Update("status", status).Error
 }

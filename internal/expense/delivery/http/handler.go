@@ -232,6 +232,30 @@ func (h *ExpenseHandler) PayInstallment(c fiber.Ctx) error {
 	return response.Success[any](c, "Payment installment recorded successfully", nil, nil)
 }
 
+func (h *ExpenseHandler) UpdatePaymentMethod(c fiber.Ctx) error {
+	expenseID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.Error(c, fiber.StatusBadRequest, "Invalid expense ID", err.Error())
+	}
+
+	paymentID, err := uuid.Parse(c.Params("payment_id"))
+	if err != nil {
+		return response.Error(c, fiber.StatusBadRequest, "Invalid payment ID", err.Error())
+	}
+
+	var req dto.UpdateExpensePaymentMethodReq
+	if err := c.Bind().Body(&req); err != nil {
+		return response.Error(c, fiber.StatusBadRequest, "Invalid request body", err.Error())
+	}
+
+	expense, err := h.usecase.UpdatePaymentMethod(c.Context(), expenseID, paymentID, req.PaymentMethod)
+	if err != nil {
+		return response.Error(c, fiber.StatusBadRequest, "Failed to update payment method", err.Error())
+	}
+
+	return response.Success(c, "Payment method updated successfully", expense, nil)
+}
+
 func (h *ExpenseHandler) FindExpenseByID(c fiber.Ctx) error {
 	idStr := c.Params("id")
 	id, err := uuid.Parse(idStr)
