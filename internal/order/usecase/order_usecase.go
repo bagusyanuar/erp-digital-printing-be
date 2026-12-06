@@ -174,7 +174,7 @@ func (u *orderUsecase) createOrder(ctx context.Context, order *orderDomain.Order
 
 	order.TotalProductPrice = roundMoney(totalProductPrice)
 	order.TotalAdditionalCost = roundMoney(totalAdditionalCost)
-	order.GrandTotal = roundMoney(order.TotalProductPrice + order.TotalAdditionalCost)
+	order.GrandTotal = math.Round(order.TotalProductPrice + order.TotalAdditionalCost)
 
 	// Generate JOB Number
 	dateStr := time.Now().Format("20060102")
@@ -332,7 +332,7 @@ func (u *orderUsecase) ProcessPayment(
 
 	totalProductPrice = roundMoney(totalProductPrice)
 	totalAdditionalCost = roundMoney(totalAdditionalCost)
-	grandTotal := roundMoney(totalProductPrice + totalAdditionalCost)
+	grandTotal := math.Round(totalProductPrice + totalAdditionalCost)
 	order.TotalProductPrice = totalProductPrice
 	order.TotalAdditionalCost = totalAdditionalCost
 	order.GrandTotal = grandTotal
@@ -793,7 +793,7 @@ func (u *orderUsecase) UpdateDraft(ctx context.Context, id uuid.UUID, orderReq *
 
 	order.TotalProductPrice = roundMoney(totalProductPrice)
 	order.TotalAdditionalCost = roundMoney(totalAdditionalCost)
-	order.GrandTotal = roundMoney(order.TotalProductPrice + order.TotalAdditionalCost)
+	order.GrandTotal = math.Round(order.TotalProductPrice + order.TotalAdditionalCost)
 	order.OrderItems = orderReq.OrderItems
 
 	if err := u.orderRepo.ReplaceItems(ctx, order.ID, order.OrderItems); err != nil {

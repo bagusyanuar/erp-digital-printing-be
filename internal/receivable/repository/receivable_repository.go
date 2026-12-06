@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -470,7 +471,7 @@ func mapOrderToReceivableInvoice(o orderDomain.Order) domain.ReceivableInvoiceIt
 		invNum = *o.InvoiceNumber
 	}
 
-	remaining := o.GrandTotal - o.AmountPaid
+	remaining := math.Round((o.GrandTotal-o.AmountPaid)*100) / 100
 	if remaining < 0 {
 		remaining = 0
 	}
