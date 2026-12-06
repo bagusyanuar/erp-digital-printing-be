@@ -156,7 +156,7 @@ type SalesReportWidgetsRes struct {
 }
 
 type RefundReq struct {
-	PaymentMethod string  `json:"payment_method" validate:"required,oneof=cash qris transfer tempo"`
+	PaymentMethod string  `json:"payment_method" validate:"required,oneof=cash qris transfer"`
 	Amount        float64 `json:"amount" validate:"required,numeric,gt=0"`
 	Reason        string  `json:"reason" validate:"omitempty"`
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func roundMoney(val float64) float64 {
@@ -539,8 +540,11 @@ func (u *orderUsecase) Repay(
 		return nil, fmt.Errorf("order not found: %w", err)
 	}
 
-	// Order must not be in DRAFT or PENDING_PAYMENT
-	if order.Status == orderDomain.StatusDraft || order.Status == orderDomain.StatusPendingPayment {
+	// Order must not be in DRAFT, PENDING_PAYMENT, CANCELLED, or REFUND
+	if order.Status == orderDomain.StatusDraft ||
+		order.Status == orderDomain.StatusPendingPayment ||
+		order.Status == orderDomain.StatusCancelled ||
+		order.Status == orderDomain.StatusRefund {
 		return nil, fmt.Errorf("cannot process repayment for order in %s status", order.Status)
 	}
 
@@ -842,17 +846,9 @@ func (u *orderUsecase) Refund(
 	amount float64,
 	reason string,
 ) (*orderDomain.Order, error) {
-	order, err := u.orderRepo.FindByID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("order not found: %w", err)
-	}
-
-	if order.Status == orderDomain.StatusCancelled {
-		return nil, errors.New("cannot refund cancelled order")
-	}
-
-	if order.Status == orderDomain.StatusRefund && order.AmountPaid <= 0.01 {
-		return nil, errors.New("order is already fully refunded")
+	method := strings.ToLower(strings.TrimSpace(paymentMethod))
+	if method != "cash" && method != "qris" && method != "transfer" {
+		return nil, fmt.Errorf("invalid refund payment method %q: only cash, qris, transfer are supported", paymentMethod)
 	}
 
 	amount = roundMoney(amount)
@@ -860,35 +856,65 @@ func (u *orderUsecase) Refund(
 		return nil, errors.New("refund amount must be greater than 0")
 	}
 
-	if amount > order.AmountPaid && (amount-order.AmountPaid) > 0.01 {
-		return nil, fmt.Errorf("refund amount (%.2f) exceeds amount paid (%.2f)", amount, order.AmountPaid)
-	}
+	reason = strings.TrimSpace(reason)
 
-	order.AmountPaid = roundMoney(order.AmountPaid - amount)
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var order orderDomain.Order
+		if err := tx.WithContext(ctx).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&order, "id = ?", id).Error; err != nil {
+			return fmt.Errorf("order not found: %w", err)
+		}
 
-	if order.AmountPaid <= 0.01 {
-		order.AmountPaid = 0
-		order.PaymentStatus = orderDomain.PaymentStatusUnpaid
-		order.Status = orderDomain.StatusRefund
-	} else {
-		order.PaymentStatus = orderDomain.PaymentStatusPartialPaid
-	}
+		if order.Status == orderDomain.StatusDraft {
+			return errors.New("cannot refund draft order")
+		}
 
-	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if order.Status == orderDomain.StatusCancelled {
+			return errors.New("cannot refund cancelled order")
+		}
+
+		if order.Status == orderDomain.StatusRefund && order.AmountPaid <= 0.01 {
+			return errors.New("order is already fully refunded")
+		}
+
+		if amount > order.AmountPaid && (amount-order.AmountPaid) > 0.01 {
+			return fmt.Errorf("refund amount (%.2f) exceeds amount paid (%.2f)", amount, order.AmountPaid)
+		}
+
+		newAmountPaid := roundMoney(order.AmountPaid - amount)
+		newGrandTotal := order.GrandTotal
+		newPaymentStatus := orderDomain.PaymentStatusPartialPaid
+		newStatus := order.Status
+
+		if newAmountPaid <= 0.01 {
+			newAmountPaid = 0
+			newPaymentStatus = orderDomain.PaymentStatusUnpaid
+			newStatus = orderDomain.StatusRefund
+		} else {
+			newGrandTotal = roundMoney(order.GrandTotal - amount)
+			if newGrandTotal < 0 {
+				newGrandTotal = 0
+			}
+			if newAmountPaid >= newGrandTotal || (newGrandTotal-newAmountPaid) <= 0.01 {
+				newPaymentStatus = orderDomain.PaymentStatusPaid
+			}
+		}
+
 		payment := &orderDomain.OrderPayment{
 			OrderID:       order.ID,
 			CashierID:     cashierID,
 			Amount:        amount,
-			PaymentMethod: paymentMethod,
+			PaymentMethod: method,
 			PaymentType:   "REFUND",
 		}
 		if err := tx.Create(payment).Error; err != nil {
 			return fmt.Errorf("failed to create payment log for refund: %w", err)
 		}
 
-		acc, err := u.cashFlowRepo.FindAccountByNameWithLock(ctx, tx, paymentMethod)
+		acc, err := u.cashFlowRepo.FindAccountByNameWithLock(ctx, tx, method)
 		if err != nil {
-			return fmt.Errorf("failed to find cash account %s: %w", paymentMethod, err)
+			return fmt.Errorf("failed to find cash account %s: %w", method, err)
 		}
 		acc.Balance -= amount
 		if err := u.cashFlowRepo.UpdateAccount(ctx, tx, acc); err != nil {
@@ -910,7 +936,7 @@ func (u *orderUsecase) Refund(
 			ReferenceID:     &payment.ID,
 			Type:            cashFlowDomain.TypeCredit,
 			Amount:          amount,
-			PaymentMethod:   paymentMethod,
+			PaymentMethod:   method,
 			Description:     &desc,
 			CustomerName:    order.CustomerName,
 			InvoiceNumber:   order.InvoiceNumber,
@@ -920,7 +946,14 @@ func (u *orderUsecase) Refund(
 			return fmt.Errorf("failed to create cash flow record: %w", err)
 		}
 
-		if err := tx.Save(order).Error; err != nil {
+		if err := tx.Model(&orderDomain.Order{}).
+			Where("id = ?", order.ID).
+			Updates(map[string]any{
+				"grand_total":    newGrandTotal,
+				"amount_paid":    newAmountPaid,
+				"payment_status": newPaymentStatus,
+				"status":         newStatus,
+			}).Error; err != nil {
 			return fmt.Errorf("failed to save refunded order: %w", err)
 		}
 		return nil
@@ -930,11 +963,7 @@ func (u *orderUsecase) Refund(
 		return nil, err
 	}
 
-	updatedOrder, err := u.orderRepo.FindByID(ctx, order.ID)
-	if err == nil {
-		return updatedOrder, nil
-	}
-	return order, nil
+	return u.orderRepo.FindByID(ctx, id)
 }
 
 func (u *orderUsecase) Cancel(ctx context.Context, id uuid.UUID, reason string) (*orderDomain.Order, error) {

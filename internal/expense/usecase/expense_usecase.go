@@ -408,19 +408,21 @@ func (u *expenseUsecase) DeleteExpense(ctx context.Context, id uuid.UUID) error 
 			return fmt.Errorf("expense not found: %w", err)
 		}
 
-		// 1. Restore balances for all payments made
+		// 1. Restore balances only if not already cancelled (CancelExpense already restored them)
 		for _, p := range expense.Payments {
-			acc, err := u.cfRepo.FindAccountByNameWithLock(ctx, tx, p.PaymentMethod)
-			if err != nil {
-				return fmt.Errorf("cash account %s not found: %w", p.PaymentMethod, err)
-			}
-			acc.Balance += p.Amount
-			if err := u.cfRepo.UpdateAccount(ctx, tx, acc); err != nil {
-				return fmt.Errorf("failed to restore cash account balance: %w", err)
+			if expense.Status != domain.StatusCancelled {
+				acc, err := u.cfRepo.FindAccountByNameWithLock(ctx, tx, p.PaymentMethod)
+				if err != nil {
+					return fmt.Errorf("cash account %s not found: %w", p.PaymentMethod, err)
+				}
+				acc.Balance += p.Amount
+				if err := u.cfRepo.UpdateAccount(ctx, tx, acc); err != nil {
+					return fmt.Errorf("failed to restore cash account balance: %w", err)
+				}
 			}
 
-			// Delete cash flow record
-			if err := tx.Where("reference_type = ? AND reference_id = ?", "EXPENSE_PAYMENT", p.ID).Delete(&cfDomain.CashFlow{}).Error; err != nil {
+			// Delete related cash flow records (payment and any cancellation reversal)
+			if err := tx.Where("reference_type IN ? AND reference_id = ?", []string{"EXPENSE_PAYMENT", cfDomain.RefExpenseCancel}, p.ID).Delete(&cfDomain.CashFlow{}).Error; err != nil {
 				return fmt.Errorf("failed to delete cash flow: %w", err)
 			}
 		}

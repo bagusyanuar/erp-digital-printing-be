@@ -9,6 +9,7 @@ import (
 	"github.com/bagusyanuar/erp-digital-printing-be/pkg/request"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type expenseRepository struct {
@@ -130,6 +131,7 @@ func (r *expenseRepository) FindExpenseByID(ctx context.Context, id uuid.UUID) (
 func (r *expenseRepository) FindExpenseByIDTx(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*domain.Expense, error) {
 	var expense domain.Expense
 	if err := tx.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Preload("Supplier").
 		Preload("Items.ExpenseCategory.ProductCategory").
 		Preload("Payments").
