@@ -19,16 +19,22 @@ func NewReportRepository(db *gorm.DB) domain.ReportRepository {
 }
 
 func (r *reportRepository) GetRevenueByCategory(ctx context.Context, startDate, endDate *time.Time) ([]domain.ProfitLossItem, float64, error) {
-	query := r.db.WithContext(ctx).Table("categories c").
+	query := r.db.WithContext(ctx).Table("orders o").
 		Select("c.id::text AS id, c.name AS name, COALESCE(SUM(oi.subtotal), 0) AS amount").
-		Joins("LEFT JOIN products p ON p.category_id = c.id AND p.deleted_at IS NULL").
-		Joins("LEFT JOIN product_variants pv ON pv.product_id = p.id AND pv.deleted_at IS NULL").
-		Joins("LEFT JOIN order_items oi ON oi.product_variant_id = pv.id AND oi.deleted_at IS NULL")
+		Joins("JOIN order_items oi ON oi.order_id = o.id AND oi.deleted_at IS NULL").
+		Joins("JOIN product_variants pv ON pv.id = oi.product_variant_id AND pv.deleted_at IS NULL").
+		Joins("JOIN products p ON p.id = pv.product_id AND p.deleted_at IS NULL").
+		Joins("JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL").
+		Where("o.deleted_at IS NULL").
+		Where("o.status NOT IN ?", []string{"DRAFT", "CANCELLED", "REFUND"}).
+		Where("o.invoice_number IS NOT NULL")
 
 	if startDate != nil && endDate != nil {
-		query = query.Joins("LEFT JOIN orders o ON o.id = oi.order_id AND o.deleted_at IS NULL AND o.status NOT IN ('DRAFT', 'CANCELLED', 'REFUND') AND o.invoice_number IS NOT NULL AND o.created_at BETWEEN ? AND ?", startDate, endDate)
-	} else {
-		query = query.Joins("LEFT JOIN orders o ON o.id = oi.order_id AND o.deleted_at IS NULL AND o.status NOT IN ('DRAFT', 'CANCELLED', 'REFUND') AND o.invoice_number IS NOT NULL")
+		query = query.Where("o.created_at BETWEEN ? AND ?", *startDate, *endDate)
+	} else if startDate != nil {
+		query = query.Where("o.created_at >= ?", *startDate)
+	} else if endDate != nil {
+		query = query.Where("o.created_at <= ?", *endDate)
 	}
 
 	var rawItems []struct {
@@ -37,7 +43,7 @@ func (r *reportRepository) GetRevenueByCategory(ctx context.Context, startDate, 
 		Amount float64 `gorm:"column:amount"`
 	}
 
-	err := query.Where("c.deleted_at IS NULL").
+	err := query.
 		Group("c.id, c.name").
 		Having("COALESCE(SUM(oi.subtotal), 0) > 0").
 		Order("amount DESC").
