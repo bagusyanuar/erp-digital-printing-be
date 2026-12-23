@@ -80,14 +80,12 @@ jobs:
           username: ${{ secrets.PROD_SERVER_USER }}
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           port: ${{ secrets.PROD_SERVER_PORT || 22 }}
-          script: |
-            echo "Deploying to Production Server..."
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-            cd ${{ secrets.PROD_APP_PATH || '/home/made-vps/made-deployment' }}
-            docker compose pull app
-            docker compose up -d app
-            echo "Running database migrations..."
-            docker compose exec -T app sh -c './migrate -path ./migrations -database "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST:-db}:${DB_PORT:-5432}/${DB_NAME}?sslmode=${DB_SSLMODE:-disable}" up'
-            docker image prune -f
-            echo "Production deployment completed successfully!"
+          # update-tenants.sh mem-backup DB tiap tenant sebelum migrate; beri waktu lebih
+          # dari default 10m supaya job tidak terputus saat jumlah tenant bertambah.
+          command_timeout: 30m
+          # Key deploy di VPS dibatasi `command="/root/made-deployment/ci-deploy-backend.sh"`
+          # (lihat repo made-deployment). Perintah di bawah diabaikan server; yang jalan
+          # selalu script itu: update-tenants.sh --yes (backup, pull, recreate app, migrate,
+          # cek sehat untuk tiap tenant).
+          script: /root/made-deployment/ci-deploy-backend.sh
 
