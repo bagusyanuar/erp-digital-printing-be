@@ -288,6 +288,9 @@ func (u *orderUsecase) processPayment(
 	if order.Status != orderDomain.StatusPendingPayment {
 		return nil, fmt.Errorf("order is not in PENDING_PAYMENT status, current: %s", order.Status)
 	}
+	if err := checkRepairPayment(order, backdate); err != nil {
+		return nil, err
+	}
 
 	var amountPaid float64
 	var hasTempo bool
@@ -613,6 +616,19 @@ func (u *orderUsecase) Repay(
 	cashierID uuid.UUID,
 	payments []orderDomain.PaymentItem,
 ) (*orderDomain.Order, error) {
+	return u.repay(ctx, orderID, cashierID, payments, nil)
+}
+
+// repay holds the repayment logic. backdate is nil for normal repayments; for
+// data-repair it is the real payment time, used for the payment and cash flow
+// dates. A data-repair order that becomes fully paid is completed.
+func (u *orderUsecase) repay(
+	ctx context.Context,
+	orderID uuid.UUID,
+	cashierID uuid.UUID,
+	payments []orderDomain.PaymentItem,
+	backdate *time.Time,
+) (*orderDomain.Order, error) {
 	order, err := u.orderRepo.FindByID(ctx, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("order not found: %w", err)
@@ -679,6 +695,9 @@ func (u *orderUsecase) Repay(
 					PaymentMethod: p.PaymentMethod,
 					PaymentType:   "REPAYMENT",
 				}
+				if backdate != nil {
+					payment.CreatedAt = *backdate
+				}
 				if err := tx.Create(payment).Error; err != nil {
 					return fmt.Errorf("failed to create payment log: %w", err)
 				}
@@ -698,9 +717,13 @@ func (u *orderUsecase) Repay(
 				if order.InvoiceNumber != nil {
 					desc = fmt.Sprintf("Pelunasan Invoice %s", *order.InvoiceNumber)
 				}
+				cfDate := time.Now()
+				if backdate != nil {
+					cfDate = *backdate
+				}
 				cf := &cashFlowDomain.CashFlow{
 					ID:              uuid.New(),
-					TransactionDate: time.Now(),
+					TransactionDate: cfDate,
 					ReferenceType:   cashFlowDomain.RefOrderPayment,
 					ReferenceID:     &payment.ID,
 					Type:            cashFlowDomain.TypeDebit,
@@ -719,12 +742,19 @@ func (u *orderUsecase) Repay(
 
 		// Update only the payment columns: the rest of `order` was read before
 		// the lock and saving it whole could overwrite concurrent changes.
+		updates := map[string]any{
+			"amount_paid":    order.AmountPaid,
+			"payment_status": order.PaymentStatus,
+		}
+		// Data-repair: goods were already handed over, so a now fully paid
+		// order waiting at READY_FOR_PICKUP is completed.
+		if backdate != nil && order.PaymentStatus == orderDomain.PaymentStatusPaid &&
+			locked.Status == orderDomain.StatusReadyForPickup {
+			updates["status"] = orderDomain.StatusCompleted
+		}
 		if err := tx.Model(&orderDomain.Order{}).
 			Where("id = ?", order.ID).
-			Updates(map[string]any{
-				"amount_paid":    order.AmountPaid,
-				"payment_status": order.PaymentStatus,
-			}).Error; err != nil {
+			Updates(updates).Error; err != nil {
 			return fmt.Errorf("failed to save repayment: %w", err)
 		}
 		return nil

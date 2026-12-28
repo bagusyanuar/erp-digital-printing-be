@@ -1,33 +1,24 @@
 package http
 
-// Temporary data-repair endpoint: re-enter outage transactions as backdated
-// orders. Remove together with usecase/data_repair.go and its route.
+// Temporary data-repair support for the normal ticket -> cashier -> invoice
+// endpoints: the data-repair account sends transaction_date (the real time of
+// the ticket or payment). Remove together with usecase/data_repair.go.
 
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
-	"github.com/bagusyanuar/erp-digital-printing-be/internal/order/delivery/http/dto"
 	"github.com/bagusyanuar/erp-digital-printing-be/internal/order/domain"
 	"github.com/bagusyanuar/erp-digital-printing-be/pkg/response"
 	"github.com/gofiber/fiber/v3"
-	"github.com/google/uuid"
 )
 
-// DataRepairRole is the only role allowed to create backdated orders.
+// DataRepairRole is the only role allowed to send backdated transactions.
 const DataRepairRole = "data-repair"
 
 var wib = time.FixedZone("WIB", 7*60*60)
-
-type dataRepairOrderReq struct {
-	dto.CreateOrderReq
-	// Real time of the transaction, WIB, e.g. "2026-12-15T14:30".
-	TransactionDate string               `json:"transaction_date"`
-	Payments        []dto.PaymentItemReq `json:"payments"`
-}
 
 func hasRole(c fiber.Ctx, role string) bool {
 	roles, _ := c.Locals("roles").([]string)
@@ -52,93 +43,62 @@ func parseWIB(val string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid transaction_date %q, use YYYY-MM-DDTHH:MM (WIB)", val)
 }
 
-// validateDataRepairReq checks the request by hand: struct validate tags are
-// not enforced anywhere in this app.
-func validateDataRepairReq(req *dataRepairOrderReq) error {
-	if len(req.Items) == 0 {
-		return errors.New("items is required")
+// errResponseWritten signals that repairDate already wrote the error response.
+var errResponseWritten = errors.New("response written")
+
+// repairDate decides whether a request goes through the data-repair flow.
+// It returns a nil time for normal requests. For the data-repair account the
+// feature switch must be on and transaction_date is required; other accounts
+// may not send transaction_date. On errResponseWritten the handler must
+// return nil (the error response is already set).
+func (h *OrderHandler) repairDate(c fiber.Ctx, raw *string) (*time.Time, error) {
+	given := raw != nil && strings.TrimSpace(*raw) != ""
+	if !hasRole(c, DataRepairRole) {
+		if given {
+			return nil, writeErr(c, fiber.StatusForbidden, "transaction_date hanya untuk akun data-repair", nil)
+		}
+		return nil, nil
 	}
-	for i, it := range req.Items {
-		if it.ProductVariantID == uuid.Nil {
-			return fmt.Errorf("items[%d].product_variant_id is required", i)
-		}
-		if it.Quantity <= 0 {
-			return fmt.Errorf("items[%d].quantity must be greater than 0", i)
-		}
-		if it.PricePerUnit != nil && *it.PricePerUnit < 0 {
-			return fmt.Errorf("items[%d].price_per_unit must not be negative", i)
-		}
+	if !h.dataRepairEnabled {
+		return nil, writeErr(c, fiber.StatusForbidden, "Fitur data-repair tidak aktif", nil)
 	}
-	if req.CustomerName == nil || strings.TrimSpace(*req.CustomerName) == "" {
-		return errors.New("customer_name is required")
+	if !given {
+		return nil, writeErr(c, fiber.StatusBadRequest, "Tanggal & jam transaksi wajib diisi", nil)
 	}
-	// Payments may be empty or zero: the order is then recorded as unpaid
-	// (receivable), like the cashier's PIUTANG option.
-	for i, p := range req.Payments {
-		switch p.PaymentMethod {
-		case "cash", "qris", "transfer":
-		default:
-			return fmt.Errorf("payments[%d].payment_method must be cash, qris or transfer", i)
-		}
-		if p.AmountPaid < 0 || math.IsNaN(p.AmountPaid) || math.IsInf(p.AmountPaid, 0) {
-			return fmt.Errorf("payments[%d].amount_paid must not be negative", i)
-		}
+	t, err := parseWIB(*raw)
+	if err != nil {
+		return nil, writeErr(c, fiber.StatusBadRequest, "Invalid request", err.Error())
 	}
-	return nil
+	return &t, nil
 }
 
-// CreateDataRepairOrder creates and pays a backdated JOB-R / INV-R order.
-// Requires DATA_REPAIR_ENABLED=true and the data-repair role.
-func (h *OrderHandler) CreateDataRepairOrder(c fiber.Ctx) error {
-	if !h.dataRepairEnabled {
-		return response.Error(c, fiber.StatusForbidden, "Fitur data-repair tidak aktif", nil)
+func writeErr(c fiber.Ctx, status int, msg string, detail any) error {
+	if err := response.Error(c, status, msg, detail); err != nil {
+		return err
 	}
-	if !hasRole(c, DataRepairRole) {
-		return response.Error(c, fiber.StatusForbidden, "Hanya akun data-repair yang boleh memakai fitur ini", nil)
-	}
-	userID, ok := c.Locals("user_id").(uuid.UUID)
-	if !ok {
-		return response.Error(c, fiber.StatusUnauthorized, "Unauthorized: User ID not found in context", nil)
-	}
+	return errResponseWritten
+}
 
-	var req dataRepairOrderReq
-	if err := c.Bind().Body(&req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid request body", err.Error())
+// finishRepairDate converts repairDate's error into the handler's return value.
+func finishRepairDate(err error) error {
+	if errors.Is(err, errResponseWritten) {
+		return nil
 	}
-	if err := validateDataRepairReq(&req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid request", err.Error())
-	}
-	txDate, err := parseWIB(req.TransactionDate)
-	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid request", err.Error())
-	}
+	return err
+}
 
-	order, err := buildOrderFromReq(&req.CreateOrderReq)
-	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid request", err.Error())
+// orderError maps data-repair rule violations to 400 with a readable message;
+// anything else keeps the endpoint's usual 500.
+func orderError(c fiber.Ctx, err error, fallback string) error {
+	switch {
+	case errors.Is(err, domain.ErrDataRepairOutsideWindow):
+		return response.Error(c, fiber.StatusBadRequest, "Tanggal tiket harus 14-17 Des 2026", err.Error())
+	case errors.Is(err, domain.ErrDataRepairInvalidPayDate):
+		return response.Error(c, fiber.StatusBadRequest, "Tanggal bayar tidak boleh sebelum tanggal tiket/invoice atau melewati hari ini", err.Error())
+	case errors.Is(err, domain.ErrRepairOrderNeedsRepairFlow):
+		return response.Error(c, fiber.StatusBadRequest, "Tiket JOB-R hanya bisa dibayar lewat akun data-repair", err.Error())
+	case errors.Is(err, domain.ErrNotRepairOrder):
+		return response.Error(c, fiber.StatusBadRequest, "Akun data-repair hanya boleh memproses tiket JOB-R", err.Error())
 	}
-
-	payments := make([]domain.PaymentItem, 0, len(req.Payments))
-	for _, p := range req.Payments {
-		payments = append(payments, domain.PaymentItem{PaymentMethod: p.PaymentMethod, AmountPaid: p.AmountPaid})
-	}
-
-	phone := ""
-	if req.CustomerPhone != nil {
-		phone = strings.TrimSpace(*req.CustomerPhone)
-	}
-
-	created, err := h.orderUsecase.CreateDataRepairOrder(c.Context(), order, userID, txDate,
-		strings.TrimSpace(*req.CustomerName), phone, payments)
-	if err != nil {
-		if errors.Is(err, domain.ErrDataRepairOutsideWindow) {
-			return response.Error(c, fiber.StatusBadRequest, "Tanggal transaksi di luar periode server mati", err.Error())
-		}
-		if strings.Contains(err.Error(), "Credit limit exceeded") {
-			return response.Error(c, fiber.StatusBadRequest, "Batas limit piutang reseller terlampaui", err.Error())
-		}
-		return response.Error(c, fiber.StatusInternalServerError, "Failed to create data-repair order", err.Error())
-	}
-
-	return response.Created(c, "Data-repair order created", mapOrderToRes(created))
+	return response.Error(c, fiber.StatusInternalServerError, fallback, err.Error())
 }

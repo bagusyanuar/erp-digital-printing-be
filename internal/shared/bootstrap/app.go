@@ -157,8 +157,6 @@ func (a *App) SetupRoutes() {
 	orderRoutes.Post("/draft", a.Container.OrderHandler.SaveDraft)
 	orderRoutes.Put("/:id", a.Container.OrderHandler.UpdateDraft)
 	orderRoutes.Post("/submit", a.Container.OrderHandler.SubmitToCashier)
-	// Temporary: backdated re-entry of outage transactions (DATA_REPAIR_ENABLED + data-repair role)
-	orderRoutes.Post("/data-repair", a.Container.OrderHandler.CreateDataRepairOrder)
 	orderRoutes.Put("/:id/submit", a.Container.OrderHandler.SubmitExistingToCashier)
 	orderRoutes.Post("/:id/pay", a.Container.OrderHandler.ProcessPayment)
 	orderRoutes.Post("/:id/repay", a.Container.OrderHandler.Repay)

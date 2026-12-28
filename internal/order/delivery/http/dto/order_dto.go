@@ -22,6 +22,8 @@ type CreateOrderReq struct {
 	Deadline      *string        `json:"deadline" validate:"omitempty"`
 	Notes         *string        `json:"notes" validate:"omitempty"`
 	Items         []OrderItemReq `json:"items" validate:"required,dive"`
+	// Temporary data-repair: real ticket time (WIB), only for the data-repair role.
+	TransactionDate *string `json:"transaction_date,omitempty"`
 }
 
 type PaymentItemReq struct {
@@ -40,10 +42,14 @@ type PaymentProcessReq struct {
 	CustomerPhone string              `json:"customer_phone" validate:"required"`
 	Payments      []PaymentItemReq    `json:"payments" validate:"required,min=1,dive"`
 	Items         []OrderItemPriceReq `json:"items" validate:"omitempty,dive"`
+	// Temporary data-repair: real payment time (WIB), only for the data-repair role.
+	TransactionDate *string `json:"transaction_date,omitempty"`
 }
 
 type OrderRepayReq struct {
 	Payments []PaymentItemReq `json:"payments" validate:"required,min=1,dive"`
+	// Temporary data-repair: real payment time (WIB), only for the data-repair role.
+	TransactionDate *string `json:"transaction_date,omitempty"`
 }
 
 type CreateFinishingReq struct {

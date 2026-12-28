@@ -108,8 +108,17 @@ func (h *OrderHandler) SaveDraft(c fiber.Ctx) error {
 	}
 	order.DesignerID = designerID
 
-	if err := h.orderUsecase.SaveDraft(c.Context(), order); err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, "Failed to save draft order", err.Error())
+	txDate, err := h.repairDate(c, req.TransactionDate)
+	if err != nil {
+		return finishRepairDate(err)
+	}
+	if txDate != nil {
+		err = h.orderUsecase.CreateRepairTicket(c.Context(), order, domain.StatusDraft, *txDate)
+	} else {
+		err = h.orderUsecase.SaveDraft(c.Context(), order)
+	}
+	if err != nil {
+		return orderError(c, err, "Failed to save draft order")
 	}
 
 	orderFull, err := h.orderUsecase.FindByID(c.Context(), order.ID)
@@ -137,8 +146,17 @@ func (h *OrderHandler) SubmitToCashier(c fiber.Ctx) error {
 	}
 	order.DesignerID = designerID
 
-	if err := h.orderUsecase.SubmitToCashier(c.Context(), order); err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, "Failed to submit order to cashier", err.Error())
+	txDate, err := h.repairDate(c, req.TransactionDate)
+	if err != nil {
+		return finishRepairDate(err)
+	}
+	if txDate != nil {
+		err = h.orderUsecase.CreateRepairTicket(c.Context(), order, domain.StatusPendingPayment, *txDate)
+	} else {
+		err = h.orderUsecase.SubmitToCashier(c.Context(), order)
+	}
+	if err != nil {
+		return orderError(c, err, "Failed to submit order to cashier")
 	}
 
 	orderFull, err := h.orderUsecase.FindByID(c.Context(), order.ID)
@@ -201,21 +219,31 @@ func (h *OrderHandler) ProcessPayment(c fiber.Ctx) error {
 		})
 	}
 
-	order, err := h.orderUsecase.ProcessPayment(
-		c.Context(),
-		id,
-		cashierID,
-		req.ResellerID,
-		req.CustomerName,
-		req.CustomerPhone,
-		payments,
-		itemPrices,
-	)
+	payDate, err := h.repairDate(c, req.TransactionDate)
+	if err != nil {
+		return finishRepairDate(err)
+	}
+	var order *domain.Order
+	if payDate != nil {
+		order, err = h.orderUsecase.ProcessPaymentRepair(c.Context(), id, cashierID, req.ResellerID,
+			req.CustomerName, req.CustomerPhone, payments, itemPrices, *payDate)
+	} else {
+		order, err = h.orderUsecase.ProcessPayment(
+			c.Context(),
+			id,
+			cashierID,
+			req.ResellerID,
+			req.CustomerName,
+			req.CustomerPhone,
+			payments,
+			itemPrices,
+		)
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "Credit limit exceeded") {
 			return response.Error(c, fiber.StatusBadRequest, "Batas limit piutang reseller terlampaui", err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, "Failed to process payment", err.Error())
+		return orderError(c, err, "Failed to process payment")
 	}
 
 	return response.Success(c, "Payment processed and order sent to production", mapOrderToRes(order), nil)
@@ -688,14 +716,23 @@ func (h *OrderHandler) Repay(c fiber.Ctx) error {
 		})
 	}
 
-	order, err := h.orderUsecase.Repay(
-		c.Context(),
-		id,
-		cashierID,
-		payments,
-	)
+	payDate, err := h.repairDate(c, req.TransactionDate)
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, "Failed to process repayment", err.Error())
+		return finishRepairDate(err)
+	}
+	var order *domain.Order
+	if payDate != nil {
+		order, err = h.orderUsecase.RepayRepair(c.Context(), id, cashierID, payments, *payDate)
+	} else {
+		order, err = h.orderUsecase.Repay(
+			c.Context(),
+			id,
+			cashierID,
+			payments,
+		)
+	}
+	if err != nil {
+		return orderError(c, err, "Failed to process repayment")
 	}
 
 	return response.Success(c, "Repayment processed successfully", mapOrderToRes(order), nil)

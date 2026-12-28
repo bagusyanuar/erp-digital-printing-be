@@ -34,9 +34,17 @@ const (
 	InvPrefixRepair = "INV-R"
 )
 
-// ErrDataRepairOutsideWindow is returned when a data-repair transaction date
-// falls outside the outage window.
-var ErrDataRepairOutsideWindow = errors.New("transaction date is outside the data-repair window")
+// Data-repair (temporary) errors.
+var (
+	// ErrDataRepairOutsideWindow: ticket date outside the outage window.
+	ErrDataRepairOutsideWindow = errors.New("transaction date is outside the data-repair window")
+	// ErrDataRepairInvalidPayDate: payment date before the ticket/invoice or in the future.
+	ErrDataRepairInvalidPayDate = errors.New("payment date must be between the ticket date and now")
+	// ErrRepairOrderNeedsRepairFlow: a JOB-R ticket paid through the normal cashier.
+	ErrRepairOrderNeedsRepairFlow = errors.New("JOB-R ticket can only be paid by the data-repair account")
+	// ErrNotRepairOrder: the data-repair account paying a normal order.
+	ErrNotRepairOrder = errors.New("the data-repair account can only pay JOB-R tickets")
+)
 
 // Payment Status Constants
 const (
@@ -240,9 +248,10 @@ type OrderUsecase interface {
 	FindAllFinishings(ctx context.Context) ([]Finishing, error)
 	GetSPKByID(ctx context.Context, id uuid.UUID) (*Order, error)
 	Repay(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, payments []PaymentItem) (*Order, error)
-	// CreateDataRepairOrder creates and pays a backdated order in one call
-	// (temporary data-repair flow). The caller is both designer and cashier.
-	CreateDataRepairOrder(ctx context.Context, order *Order, userID uuid.UUID, transactionDate time.Time, customerName string, customerPhone string, payments []PaymentItem) (*Order, error)
+	// Temporary data-repair flow: backdated JOB-R tickets and their payments.
+	CreateRepairTicket(ctx context.Context, order *Order, status string, transactionDate time.Time) error
+	ProcessPaymentRepair(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, resellerID *uuid.UUID, customerName string, customerPhone string, payments []PaymentItem, itemPrices []OrderItemPrice, paymentDate time.Time) (*Order, error)
+	RepayRepair(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, payments []PaymentItem, paymentDate time.Time) (*Order, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) (*Order, error)
 	UpdateDraft(ctx context.Context, id uuid.UUID, order *Order) (*Order, error)
 	GetReportsWidgets(ctx context.Context, statuses []string, paymentStatuses []string, paymentMethods []string, designerID *uuid.UUID, cashierID *uuid.UUID, search string, startDate *time.Time, endDate *time.Time, customerType string, dateBy string) (*OrderReportsWidgetsRes, error)
