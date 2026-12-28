@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	productDomain "github.com/bagusyanuar/erp-digital-printing-be/internal/product/domain"
@@ -22,6 +23,20 @@ const (
 	StatusCancelled      = "CANCELLED"
 	StatusRefund         = "REFUND"
 )
+
+// Document number prefixes. The "-R" variants mark orders re-entered through
+// the temporary data-repair flow (transactions recorded elsewhere while the
+// server was down); they use their own sequences.
+const (
+	JobPrefix       = "JOB"
+	JobPrefixRepair = "JOB-R"
+	InvPrefix       = "INV"
+	InvPrefixRepair = "INV-R"
+)
+
+// ErrDataRepairOutsideWindow is returned when a data-repair transaction date
+// falls outside the outage window.
+var ErrDataRepairOutsideWindow = errors.New("transaction date is outside the data-repair window")
 
 // Payment Status Constants
 const (
@@ -185,8 +200,8 @@ type OrderRepository interface {
 	Update(ctx context.Context, order *Order) error
 	FindByID(ctx context.Context, id uuid.UUID) (*Order, error)
 	FindAll(ctx context.Context, params request.PaginationParam, statuses []string, paymentStatuses []string, paymentMethods []string, designerID *uuid.UUID, cashierID *uuid.UUID, search string, startDate *time.Time, endDate *time.Time, customerType string, dateBy string, categoryID *uuid.UUID, isInvoiced *bool) ([]Order, int64, error)
-	GetNextJobSeq(ctx context.Context, dateStr string) (int, error)
-	GetNextInvSeq(ctx context.Context, dateStr string) (int, error)
+	GetNextJobSeq(ctx context.Context, prefix string, dateStr string) (int, error)
+	GetNextInvSeq(ctx context.Context, prefix string, dateStr string) (int, error)
 	FindFinishingsByIDs(ctx context.Context, ids []uuid.UUID) ([]Finishing, error)
 	CreateFinishing(ctx context.Context, finishing *Finishing) error
 	FindAllFinishings(ctx context.Context) ([]Finishing, error)
@@ -225,6 +240,9 @@ type OrderUsecase interface {
 	FindAllFinishings(ctx context.Context) ([]Finishing, error)
 	GetSPKByID(ctx context.Context, id uuid.UUID) (*Order, error)
 	Repay(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, payments []PaymentItem) (*Order, error)
+	// CreateDataRepairOrder creates and pays a backdated order in one call
+	// (temporary data-repair flow). The caller is both designer and cashier.
+	CreateDataRepairOrder(ctx context.Context, order *Order, userID uuid.UUID, transactionDate time.Time, customerName string, customerPhone string, payments []PaymentItem) (*Order, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) (*Order, error)
 	UpdateDraft(ctx context.Context, id uuid.UUID, order *Order) (*Order, error)
 	GetReportsWidgets(ctx context.Context, statuses []string, paymentStatuses []string, paymentMethods []string, designerID *uuid.UUID, cashierID *uuid.UUID, search string, startDate *time.Time, endDate *time.Time, customerType string, dateBy string) (*OrderReportsWidgetsRes, error)

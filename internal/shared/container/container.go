@@ -63,7 +63,7 @@ func NewContainer(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *Containe
 		CategoryHandler:   newCategoryHandler(db, logger),
 		AttributeHandler:  newAttributeHandler(db, logger),
 		ProductHandler:    newProductHandler(db, logger),
-		OrderHandler:      newOrderHandler(orderUsecase),
+		OrderHandler:      newOrderHandler(orderUsecase, cfg.DataRepair.Enabled),
 		ReceivableHandler: newReceivableHandler(db, logger),
 		PayableHandler:    newPayableHandler(db, expenseUsecase, logger),
 		CashFlowHandler:   newCashFlowHandler(db, logger),

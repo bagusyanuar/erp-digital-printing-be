@@ -114,9 +114,10 @@ func (u *orderUsecase) validateUOMAndGetQty(item *orderDomain.OrderItem) (float6
 	}
 }
 
-// createOrder is the shared internal logic for SaveDraft and SubmitToCashier,
-// eliminating code duplication between the two public methods.
-func (u *orderUsecase) createOrder(ctx context.Context, order *orderDomain.Order, status string) error {
+// createOrder is the shared internal logic for creating an order. backdate is
+// nil for normal orders; for data-repair orders it is the real transaction
+// time, used for created_at and a JOB-R number of that day.
+func (u *orderUsecase) createOrder(ctx context.Context, order *orderDomain.Order, status string, backdate *time.Time) error {
 	order.Status = status
 	order.PaymentStatus = orderDomain.PaymentStatusUnpaid
 	order.InvoiceNumber = nil
@@ -204,22 +205,29 @@ func (u *orderUsecase) createOrder(ctx context.Context, order *orderDomain.Order
 	order.GrandTotal = math.Round(order.TotalProductPrice + order.TotalAdditionalCost)
 
 	// Generate JOB Number
-	dateStr := time.Now().Format("20060102")
-	seq, err := u.orderRepo.GetNextJobSeq(ctx, dateStr)
+	jobPrefix := orderDomain.JobPrefix
+	numberDate := time.Now()
+	if backdate != nil {
+		jobPrefix = orderDomain.JobPrefixRepair
+		numberDate = *backdate
+		order.CreatedAt = *backdate
+	}
+	dateStr := numberDate.Format("20060102")
+	seq, err := u.orderRepo.GetNextJobSeq(ctx, jobPrefix, dateStr)
 	if err != nil {
 		return fmt.Errorf("failed to generate job number: %w", err)
 	}
-	order.JobNumber = fmt.Sprintf("JOB/%s/%04d", dateStr, seq)
+	order.JobNumber = fmt.Sprintf("%s/%s/%04d", jobPrefix, dateStr, seq)
 
 	return u.orderRepo.Create(ctx, order)
 }
 
 func (u *orderUsecase) SaveDraft(ctx context.Context, order *orderDomain.Order) error {
-	return u.createOrder(ctx, order, orderDomain.StatusDraft)
+	return u.createOrder(ctx, order, orderDomain.StatusDraft, nil)
 }
 
 func (u *orderUsecase) SubmitToCashier(ctx context.Context, order *orderDomain.Order) error {
-	return u.createOrder(ctx, order, orderDomain.StatusPendingPayment)
+	return u.createOrder(ctx, order, orderDomain.StatusPendingPayment, nil)
 }
 
 func (u *orderUsecase) SubmitExistingToCashier(ctx context.Context, orderID uuid.UUID) error {
@@ -253,6 +261,24 @@ func (u *orderUsecase) ProcessPayment(
 	customerPhone string,
 	payments []orderDomain.PaymentItem,
 	itemPrices []orderDomain.OrderItemPrice,
+) (*orderDomain.Order, error) {
+	return u.processPayment(ctx, orderID, cashierID, resellerID, customerName, customerPhone, payments, itemPrices, nil)
+}
+
+// processPayment holds the payment logic. backdate is nil for normal payments;
+// for data-repair orders it is the real transaction time, used for the INV-R
+// number, invoiced_at, payment and cash flow dates, and the order goes straight
+// to its final status (the goods were already handed over).
+func (u *orderUsecase) processPayment(
+	ctx context.Context,
+	orderID uuid.UUID,
+	cashierID uuid.UUID,
+	resellerID *uuid.UUID,
+	customerName string,
+	customerPhone string,
+	payments []orderDomain.PaymentItem,
+	itemPrices []orderDomain.OrderItemPrice,
+	backdate *time.Time,
 ) (*orderDomain.Order, error) {
 	order, err := u.orderRepo.FindByID(ctx, orderID)
 	if err != nil {
@@ -445,15 +471,27 @@ func (u *orderUsecase) ProcessPayment(
 
 	// Generate INV Number
 	now := time.Now()
+	invPrefix := orderDomain.InvPrefix
+	if backdate != nil {
+		now = *backdate
+		invPrefix = orderDomain.InvPrefixRepair
+		// Data-repair: goods were already handed over. COMPLETED requires PAID
+		// (same rule as UpdateStatus); unpaid ones wait at READY_FOR_PICKUP.
+		if order.PaymentStatus == orderDomain.PaymentStatusPaid {
+			order.Status = orderDomain.StatusCompleted
+		} else {
+			order.Status = orderDomain.StatusReadyForPickup
+		}
+	}
 	if order.InvoicedAt == nil {
 		order.InvoicedAt = &now
 	}
 	monthStr := now.Format("200601")
-	seq, err := u.orderRepo.GetNextInvSeq(ctx, monthStr)
+	seq, err := u.orderRepo.GetNextInvSeq(ctx, invPrefix, monthStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate invoice number: %w", err)
 	}
-	invNo := fmt.Sprintf("INV/%s/%05d", monthStr, seq)
+	invNo := fmt.Sprintf("%s/%s/%05d", invPrefix, monthStr, seq)
 	order.InvoiceNumber = &invNo
 
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -484,6 +522,9 @@ func (u *orderUsecase) ProcessPayment(
 						PaymentMethod: p.PaymentMethod,
 						PaymentType:   paymentType,
 					}
+					if backdate != nil {
+						initialPayment.CreatedAt = *backdate
+					}
 					if err := tx.Create(initialPayment).Error; err != nil {
 						return fmt.Errorf("failed to create payment log: %w", err)
 					}
@@ -504,7 +545,7 @@ func (u *orderUsecase) ProcessPayment(
 					}
 					cf := &cashFlowDomain.CashFlow{
 						ID:              uuid.New(),
-						TransactionDate: time.Now(),
+						TransactionDate: now,
 						ReferenceType:   cashFlowDomain.RefOrderPayment,
 						ReferenceID:     &initialPayment.ID,
 						Type:            cashFlowDomain.TypeDebit,

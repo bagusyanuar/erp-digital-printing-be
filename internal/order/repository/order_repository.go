@@ -158,9 +158,9 @@ func (r *orderRepository) FindAll(ctx context.Context, params request.Pagination
 // GetNextJobSeq uses MAX to extract the last used sequence number, preventing
 // race-condition gaps that COUNT-based approaches suffer from when cancelled
 // orders are soft-deleted.
-func (r *orderRepository) GetNextJobSeq(ctx context.Context, dateStr string) (int, error) {
+func (r *orderRepository) GetNextJobSeq(ctx context.Context, jobPrefix string, dateStr string) (int, error) {
 	var maxNum *string
-	prefix := "JOB/" + dateStr + "/"
+	prefix := jobPrefix + "/" + dateStr + "/"
 	likePattern := prefix + "%"
 
 	err := r.db.WithContext(ctx).
@@ -188,9 +188,9 @@ func (r *orderRepository) GetNextJobSeq(ctx context.Context, dateStr string) (in
 }
 
 // GetNextInvSeq uses MAX to extract the last used invoice sequence number.
-func (r *orderRepository) GetNextInvSeq(ctx context.Context, dateStr string) (int, error) {
+func (r *orderRepository) GetNextInvSeq(ctx context.Context, invPrefix string, dateStr string) (int, error) {
 	var maxNum *string
-	prefix := "INV/" + dateStr + "/"
+	prefix := invPrefix + "/" + dateStr + "/"
 	likePattern := prefix + "%"
 
 	err := r.db.WithContext(ctx).

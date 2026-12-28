@@ -16,11 +16,12 @@ import (
 )
 
 type OrderHandler struct {
-	orderUsecase domain.OrderUsecase
+	orderUsecase      domain.OrderUsecase
+	dataRepairEnabled bool
 }
 
-func NewOrderHandler(orderUsecase domain.OrderUsecase) *OrderHandler {
-	return &OrderHandler{orderUsecase: orderUsecase}
+func NewOrderHandler(orderUsecase domain.OrderUsecase, dataRepairEnabled bool) *OrderHandler {
+	return &OrderHandler{orderUsecase: orderUsecase, dataRepairEnabled: dataRepairEnabled}
 }
 
 func parseDateTime(str *string) (*time.Time, error) {
