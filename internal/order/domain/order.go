@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	productDomain "github.com/bagusyanuar/erp-digital-printing-be/internal/product/domain"
@@ -21,6 +22,28 @@ const (
 	StatusCompleted      = "COMPLETED"
 	StatusCancelled      = "CANCELLED"
 	StatusRefund         = "REFUND"
+)
+
+// Document number prefixes. The "-R" variants mark orders re-entered through
+// the temporary data-repair flow (transactions recorded elsewhere while the
+// server was down); they use their own sequences.
+const (
+	JobPrefix       = "JOB"
+	JobPrefixRepair = "JOB-R"
+	InvPrefix       = "INV"
+	InvPrefixRepair = "INV-R"
+)
+
+// Data-repair (temporary) errors.
+var (
+	// ErrDataRepairOutsideWindow: ticket date outside the outage window.
+	ErrDataRepairOutsideWindow = errors.New("transaction date is outside the data-repair window")
+	// ErrDataRepairInvalidPayDate: payment date before the ticket/invoice or in the future.
+	ErrDataRepairInvalidPayDate = errors.New("payment date must be between the ticket date and now")
+	// ErrRepairOrderNeedsRepairFlow: a JOB-R ticket paid through the normal cashier.
+	ErrRepairOrderNeedsRepairFlow = errors.New("JOB-R ticket can only be paid by the data-repair account")
+	// ErrNotRepairOrder: the data-repair account paying a normal order.
+	ErrNotRepairOrder = errors.New("the data-repair account can only pay JOB-R tickets")
 )
 
 // Payment Status Constants
@@ -185,8 +208,8 @@ type OrderRepository interface {
 	Update(ctx context.Context, order *Order) error
 	FindByID(ctx context.Context, id uuid.UUID) (*Order, error)
 	FindAll(ctx context.Context, params request.PaginationParam, statuses []string, paymentStatuses []string, paymentMethods []string, designerID *uuid.UUID, cashierID *uuid.UUID, search string, startDate *time.Time, endDate *time.Time, customerType string, dateBy string, categoryID *uuid.UUID, isInvoiced *bool) ([]Order, int64, error)
-	GetNextJobSeq(ctx context.Context, dateStr string) (int, error)
-	GetNextInvSeq(ctx context.Context, dateStr string) (int, error)
+	GetNextJobSeq(ctx context.Context, prefix string, dateStr string) (int, error)
+	GetNextInvSeq(ctx context.Context, prefix string, dateStr string) (int, error)
 	FindFinishingsByIDs(ctx context.Context, ids []uuid.UUID) ([]Finishing, error)
 	CreateFinishing(ctx context.Context, finishing *Finishing) error
 	FindAllFinishings(ctx context.Context) ([]Finishing, error)
@@ -225,6 +248,10 @@ type OrderUsecase interface {
 	FindAllFinishings(ctx context.Context) ([]Finishing, error)
 	GetSPKByID(ctx context.Context, id uuid.UUID) (*Order, error)
 	Repay(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, payments []PaymentItem) (*Order, error)
+	// Temporary data-repair flow: backdated JOB-R tickets and their payments.
+	CreateRepairTicket(ctx context.Context, order *Order, status string, transactionDate time.Time) error
+	ProcessPaymentRepair(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, resellerID *uuid.UUID, customerName string, customerPhone string, payments []PaymentItem, itemPrices []OrderItemPrice, paymentDate time.Time) (*Order, error)
+	RepayRepair(ctx context.Context, orderID uuid.UUID, cashierID uuid.UUID, payments []PaymentItem, paymentDate time.Time) (*Order, error)
 	UpdateStatus(ctx context.Context, id uuid.UUID, status string) (*Order, error)
 	UpdateDraft(ctx context.Context, id uuid.UUID, order *Order) (*Order, error)
 	GetReportsWidgets(ctx context.Context, statuses []string, paymentStatuses []string, paymentMethods []string, designerID *uuid.UUID, cashierID *uuid.UUID, search string, startDate *time.Time, endDate *time.Time, customerType string, dateBy string) (*OrderReportsWidgetsRes, error)

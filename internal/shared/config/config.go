@@ -14,6 +14,7 @@ type Config struct {
 	JWT    JWTConfig    `mapstructure:",squash"`
 	Log    LogConfig    `mapstructure:",squash"`
 	Casbin CasbinConfig `mapstructure:",squash"`
+	DataRepair DataRepairConfig `mapstructure:",squash"`
 }
 
 type AppConfig struct {
@@ -53,6 +54,12 @@ type LogConfig struct {
 
 type CasbinConfig struct {
 	ModelPath string `mapstructure:"CASBIN_MODEL_PATH"`
+}
+
+// DataRepairConfig switches the temporary backdated order entry on or off.
+// Off by default; turn on only while re-entering outage transactions.
+type DataRepairConfig struct {
+	Enabled bool `mapstructure:"DATA_REPAIR_ENABLED"`
 }
 
 func LoadConfig() (*Config, error) {
@@ -115,6 +122,9 @@ func setDefaults() {
 
 	// Casbin
 	viper.SetDefault("CASBIN_MODEL_PATH", "configs/rbac_model.conf")
+
+	// Data repair
+	viper.SetDefault("DATA_REPAIR_ENABLED", false)
 }
 
 func bindAllEnvKeys() {
@@ -124,6 +134,7 @@ func bindAllEnvKeys() {
 		"JWT_ISSUER", "JWT_SECRET", "JWT_EXPIRATION", "JWT_SECRET_REFRESH", "JWT_EXPIRATION_REFRESH",
 		"LOG_FILE", "LOG_MAX_SIZE", "LOG_MAX_BACKUPS", "LOG_MAX_AGE", "LOG_COMPRESS", "LOG_LEVEL",
 		"CASBIN_MODEL_PATH",
+		"DATA_REPAIR_ENABLED",
 	}
 	for _, key := range keys {
 		viper.BindEnv(key)

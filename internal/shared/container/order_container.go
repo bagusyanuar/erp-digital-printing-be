@@ -21,6 +21,6 @@ func newOrderUsecase(db *gorm.DB, logger *zap.Logger) orderDomain.OrderUsecase {
 	return orderUseCase.NewOrderUsecase(oRepo, pRepo, rRepo, cRepo, db, logger)
 }
 
-func newOrderHandler(orderUsecase orderDomain.OrderUsecase) *orderHttp.OrderHandler {
-	return orderHttp.NewOrderHandler(orderUsecase)
+func newOrderHandler(orderUsecase orderDomain.OrderUsecase, dataRepairEnabled bool) *orderHttp.OrderHandler {
+	return orderHttp.NewOrderHandler(orderUsecase, dataRepairEnabled)
 }
