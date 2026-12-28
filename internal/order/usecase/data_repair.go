@@ -6,7 +6,6 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -40,10 +39,6 @@ func (u *orderUsecase) CreateDataRepairOrder(
 			DataRepairWindowStart.Format("2006-01-02 15:04"),
 			DataRepairWindowEnd.Add(-time.Minute).Format("2006-01-02 15:04"))
 	}
-	if len(payments) == 0 {
-		return nil, errors.New("at least one payment is required")
-	}
-
 	backdate := transactionDate.In(wib)
 
 	// The data-repair account is recorded as designer and cashier, so these

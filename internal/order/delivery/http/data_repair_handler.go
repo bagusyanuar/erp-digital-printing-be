@@ -72,17 +72,16 @@ func validateDataRepairReq(req *dataRepairOrderReq) error {
 	if req.CustomerName == nil || strings.TrimSpace(*req.CustomerName) == "" {
 		return errors.New("customer_name is required")
 	}
-	if len(req.Payments) == 0 {
-		return errors.New("payments is required")
-	}
+	// Payments may be empty or zero: the order is then recorded as unpaid
+	// (receivable), like the cashier's PIUTANG option.
 	for i, p := range req.Payments {
 		switch p.PaymentMethod {
-		case "cash", "qris", "transfer", "tempo":
+		case "cash", "qris", "transfer":
 		default:
-			return fmt.Errorf("payments[%d].payment_method must be cash, qris, transfer or tempo", i)
+			return fmt.Errorf("payments[%d].payment_method must be cash, qris or transfer", i)
 		}
-		if p.AmountPaid <= 0 || math.IsNaN(p.AmountPaid) || math.IsInf(p.AmountPaid, 0) {
-			return fmt.Errorf("payments[%d].amount_paid must be greater than 0", i)
+		if p.AmountPaid < 0 || math.IsNaN(p.AmountPaid) || math.IsInf(p.AmountPaid, 0) {
+			return fmt.Errorf("payments[%d].amount_paid must not be negative", i)
 		}
 	}
 	return nil
