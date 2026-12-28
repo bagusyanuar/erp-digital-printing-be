@@ -27,6 +27,33 @@ func roundQty(val float64) float64 {
 	return math.Round(val*10000) / 10000
 }
 
+// lockedOrderState is the subset of an order row re-read under a row lock
+// inside a payment transaction.
+type lockedOrderState struct {
+	Status     string
+	GrandTotal float64
+	AmountPaid float64
+}
+
+// lockOrderForPayment locks the order row (SELECT ... FOR UPDATE) within tx and
+// returns its current state. Payment flows must validate against this state,
+// not against a copy read before the transaction: otherwise concurrent
+// requests (double-click, client retry while the server is slow) all pass the
+// check and each records a payment.
+func lockOrderForPayment(ctx context.Context, tx *gorm.DB, orderID uuid.UUID) (*lockedOrderState, error) {
+	var state lockedOrderState
+	err := tx.WithContext(ctx).
+		Model(&orderDomain.Order{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("status", "grand_total", "amount_paid").
+		Where("id = ?", orderID).
+		Take(&state).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to lock order: %w", err)
+	}
+	return &state, nil
+}
+
 type orderUsecase struct {
 	orderRepo    orderDomain.OrderRepository
 	productRepo  productDomain.ProductRepository
@@ -430,6 +457,16 @@ func (u *orderUsecase) ProcessPayment(
 	order.InvoiceNumber = &invNo
 
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Re-check status under row lock: a concurrent request for the same
+		// order waits here, then sees IN_PRODUCTION and is rejected.
+		locked, err := lockOrderForPayment(ctx, tx, order.ID)
+		if err != nil {
+			return err
+		}
+		if locked.Status != orderDomain.StatusPendingPayment {
+			return fmt.Errorf("order is not in PENDING_PAYMENT status, current: %s", locked.Status)
+		}
+
 		if amountPaid > 0 {
 			var paymentType string
 			if amountPaid >= grandTotal || (grandTotal-amountPaid) <= 0.01 {
@@ -561,22 +598,36 @@ func (u *orderUsecase) Repay(
 		return nil, errors.New("total payment amount must be greater than 0")
 	}
 
-	remainingDebt := roundMoney(order.GrandTotal - order.AmountPaid)
-	if amountPaid > remainingDebt && (amountPaid-remainingDebt) > 0.01 {
-		return nil, fmt.Errorf("payment amount (%.2f) exceeds remaining debt (%.2f)", amountPaid, remainingDebt)
-	}
-
-	// Update order amount paid
-	order.AmountPaid = roundMoney(order.AmountPaid + amountPaid)
-
-	// Recalculate Payment Status
-	if order.AmountPaid >= order.GrandTotal || (order.GrandTotal-order.AmountPaid) <= 0.01 {
-		order.PaymentStatus = orderDomain.PaymentStatusPaid
-	} else {
-		order.PaymentStatus = orderDomain.PaymentStatusPartialPaid
-	}
-
 	err = u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Validate against the order row locked inside this transaction, so a
+		// concurrent repayment for the same order waits and then sees the
+		// updated amount_paid instead of the stale copy read above.
+		locked, err := lockOrderForPayment(ctx, tx, order.ID)
+		if err != nil {
+			return err
+		}
+		if locked.Status == orderDomain.StatusDraft ||
+			locked.Status == orderDomain.StatusPendingPayment ||
+			locked.Status == orderDomain.StatusCancelled ||
+			locked.Status == orderDomain.StatusRefund {
+			return fmt.Errorf("cannot process repayment for order in %s status", locked.Status)
+		}
+
+		remainingDebt := roundMoney(locked.GrandTotal - locked.AmountPaid)
+		if amountPaid > remainingDebt && (amountPaid-remainingDebt) > 0.01 {
+			return fmt.Errorf("payment amount (%.2f) exceeds remaining debt (%.2f)", amountPaid, remainingDebt)
+		}
+
+		// Update order amount paid
+		order.AmountPaid = roundMoney(locked.AmountPaid + amountPaid)
+
+		// Recalculate Payment Status
+		if order.AmountPaid >= locked.GrandTotal || (locked.GrandTotal-order.AmountPaid) <= 0.01 {
+			order.PaymentStatus = orderDomain.PaymentStatusPaid
+		} else {
+			order.PaymentStatus = orderDomain.PaymentStatusPartialPaid
+		}
+
 		// Create payment logs
 		for _, p := range payments {
 			if p.AmountPaid > 0 {
@@ -625,7 +676,14 @@ func (u *orderUsecase) Repay(
 			}
 		}
 
-		if err := tx.Save(order).Error; err != nil {
+		// Update only the payment columns: the rest of `order` was read before
+		// the lock and saving it whole could overwrite concurrent changes.
+		if err := tx.Model(&orderDomain.Order{}).
+			Where("id = ?", order.ID).
+			Updates(map[string]any{
+				"amount_paid":    order.AmountPaid,
+				"payment_status": order.PaymentStatus,
+			}).Error; err != nil {
 			return fmt.Errorf("failed to save repayment: %w", err)
 		}
 		return nil
