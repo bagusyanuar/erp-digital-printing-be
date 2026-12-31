@@ -182,6 +182,7 @@ func (a *App) SetupRoutes() {
 	receivableRoutes.Get("/", a.Container.ReceivableHandler.GetCustomerReceivables)
 	receivableRoutes.Get("/settled", a.Container.ReceivableHandler.GetSettledInvoices)
 	receivableRoutes.Get("/summary", a.Container.ReceivableHandler.GetSummary)
+	receivableRoutes.Get("/export", a.Container.ReceivableHandler.ExportExcel)
 
 	// Payable Routes
 	payableRoutes := protected.Group("/vendor-payables")
