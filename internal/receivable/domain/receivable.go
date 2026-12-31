@@ -6,6 +6,7 @@ import (
 
 	"github.com/bagusyanuar/erp-digital-printing-be/pkg/request"
 	"github.com/google/uuid"
+	"github.com/xuri/excelize/v2"
 )
 
 type CustomerReceivable struct {
@@ -66,6 +67,21 @@ type CustomerReceivableSummary struct {
 	ActiveCustomerCount    int64   `json:"active_customer_count"`
 }
 
+// Tab halaman piutang yang di-export.
+const (
+	ExportTabActive  = "active"
+	ExportTabHistory = "history"
+)
+
+// ReceivableExportFilter = filter yang sedang aktif di halaman piutang (export ikut filter layar).
+type ReceivableExportFilter struct {
+	Tab       string // ExportTabActive | ExportTabHistory
+	Search    string
+	Status    string // hanya tab aktif: ALL | PARTIAL | UNPAID
+	StartDate *time.Time
+	EndDate   *time.Time
+}
+
 type ReceivableRepository interface {
 	FindCustomerReceivables(ctx context.Context, params request.PaginationParam, search string, status string, startDate *time.Time, endDate *time.Time) ([]CustomerReceivable, int64, error)
 	FindSettledInvoices(ctx context.Context, params request.PaginationParam, search string, startDate *time.Time, endDate *time.Time) ([]SettledInvoiceReceivable, int64, error)
@@ -76,5 +92,6 @@ type ReceivableUsecase interface {
 	GetCustomerReceivables(ctx context.Context, params request.PaginationParam, search string, status string, startDate *time.Time, endDate *time.Time) ([]CustomerReceivable, int64, error)
 	GetSettledInvoices(ctx context.Context, params request.PaginationParam, search string, startDate *time.Time, endDate *time.Time) ([]SettledInvoiceReceivable, int64, error)
 	GetSummary(ctx context.Context) (*CustomerReceivableSummary, error)
+	ExportExcel(ctx context.Context, filter ReceivableExportFilter) (*excelize.File, error)
 }
 

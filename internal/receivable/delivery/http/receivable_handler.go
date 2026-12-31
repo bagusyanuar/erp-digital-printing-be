@@ -1,7 +1,10 @@
 package http
 
 import (
+	"bytes"
+	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/bagusyanuar/erp-digital-printing-be/internal/receivable/domain"
@@ -104,4 +107,58 @@ func (h *ReceivableHandler) GetSummary(c fiber.Ctx) error {
 	}
 
 	return response.Success(c, "Receivable summary retrieved successfully", res, nil)
+}
+
+// ExportExcel mengunduh Excel piutang sesuai tab & filter yang sedang aktif di halaman.
+// Query: tab=active|history, search, status (tab aktif), start_date & end_date (YYYY-MM-DD, keduanya atau tidak sama sekali).
+func (h *ReceivableHandler) ExportExcel(c fiber.Ctx) error {
+	filter := domain.ReceivableExportFilter{
+		Tab:    domain.ExportTabActive,
+		Search: c.Query("search", ""),
+		Status: c.Query("status", "ALL"),
+	}
+	if strings.EqualFold(c.Query("tab", ""), domain.ExportTabHistory) {
+		filter.Tab = domain.ExportTabHistory
+	}
+
+	startDateStr := c.Query("start_date", "")
+	endDateStr := c.Query("end_date", "")
+	if startDateStr != "" && endDateStr != "" {
+		t1, err1 := time.ParseInLocation("2006-01-02", startDateStr, time.Local)
+		t2, err2 := time.ParseInLocation("2006-01-02", endDateStr, time.Local)
+		if err1 != nil || err2 != nil {
+			return response.Error(c, fiber.StatusBadRequest, "Invalid date format, expected YYYY-MM-DD", nil)
+		}
+		t1 = time.Date(t1.Year(), t1.Month(), t1.Day(), 0, 0, 0, 0, time.Local)
+		t2 = time.Date(t2.Year(), t2.Month(), t2.Day(), 23, 59, 59, 999999999, time.Local)
+		filter.StartDate = &t1
+		filter.EndDate = &t2
+	}
+
+	f, err := h.usecase.ExportExcel(c.Context(), filter)
+	if err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, "Failed to export receivables", err.Error())
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	var buf bytes.Buffer
+	if err := f.Write(&buf); err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, "Failed to write excel to buffer", err.Error())
+	}
+
+	prefix := "Piutang_Aktif"
+	if filter.Tab == domain.ExportTabHistory {
+		prefix = "Piutang_Lunas"
+	}
+	filename := fmt.Sprintf("%s_%s.xlsx", prefix, time.Now().Format("20060102_150405"))
+	if filter.StartDate != nil && filter.EndDate != nil {
+		filename = fmt.Sprintf("%s_%s_%s.xlsx", prefix, filter.StartDate.Format("20060102"), filter.EndDate.Format("20060102"))
+	}
+
+	c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+
+	return c.Send(buf.Bytes())
 }
